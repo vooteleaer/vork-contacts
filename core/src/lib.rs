@@ -173,6 +173,11 @@ pub enum Access {
 }
 
 fn access_of(v: &libretifs::NsView) -> Access {
+    // Made here (the address names this device's writer as its creator):
+    // all rights, grants recorded or not yet.
+    if v.address.split(':').nth(2).is_some_and(|creator| creator == v.own_writer) {
+        return Access::Grant;
+    }
     let rights = v.writers.iter().find(|(w, _)| *w == v.own_writer).map(|(_, r)| r.clone()).unwrap_or_default();
     if rights.iter().any(|r| r == "grant") {
         Access::Grant
@@ -290,7 +295,7 @@ impl Book {
         Ok(name)
     }
 
-    /// The libraries holding contacts: the rest by name, `me` last.
+    /// The libraries holding contacts, and empty ones: by name, `me` last.
     pub fn libraries(&self) -> Result<Vec<String>, String> {
         let mut c = self.client()?;
         let mut names = match self.call(&mut c, Request::Namespaces)? {
@@ -298,10 +303,12 @@ impl Book {
             _ => Vec::new(),
         };
         names.retain(|n| n != ME && !n.starts_with("ch-"));
-        // Libraries holding contacts (a family's address book); others
+        // Libraries holding contacts (a family's address book), and empty
+        // ones (just made, waiting for their first records); others
         // (calendars, photos) are left to the apps for them.
         names.retain(|n| {
-            libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
+            let empty = matches!(self.call(&mut c, Request::NsInfo { ns: n.clone() }), Ok(Response::Namespace(v)) if v.records == 0);
+            empty || libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
         });
         names.sort_by_key(|n| n.to_lowercase());
         names.push(ME.into());

@@ -197,6 +197,16 @@ fn build(gapp: &adw::Application) {
     // Libraries, then contacts; again when a library shown changes.
     load_libraries(&me);
     open_on_start(&me);
+    // A library made or joined elsewhere (the desktop app, the CLI) shows
+    // when the window is back in front.
+    {
+        let me = me.clone();
+        window.connect_is_active_notify(move |w| {
+            if w.is_active() {
+                load_libraries(&me);
+            }
+        });
+    }
     watch_changes(&me, Arc::new(Book::new()), HashMap::new());
     snapshot_on_request(&window);
     window.present();
