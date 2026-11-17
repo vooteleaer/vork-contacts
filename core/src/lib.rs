@@ -164,6 +164,23 @@ impl Related {
     }
 }
 
+/// The record that says what a library is for (ADR-0032).
+pub const LIBRARY_TYPE: &str = "retifs.library";
+
+/// Whether a library's `retifs.library` records (the answer to a query for
+/// them) say it's for `word`: `for` a list, or words separated by commas.
+pub fn made_for(answer: Result<Response, String>, word: &str) -> bool {
+    let Ok(Response::Records { records }) = answer else { return false };
+    records.iter().flat_map(|r| r.attrs.iter()).any(|(k, v)| {
+        k == "for"
+            && match v {
+                AttrValue::List(items) => items.iter().any(|i| matches!(i, AttrValue::Str(s) if s == word)),
+                AttrValue::Str(s) => s.split(',').any(|w| w.trim() == word),
+                _ => false,
+            }
+    })
+}
+
 /// What this device may do in a library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -295,7 +312,7 @@ impl Book {
         Ok(name)
     }
 
-    /// The libraries holding contacts, and empty ones: by name, `me` last.
+    /// The libraries holding contacts or made for them: by name, `me` last.
     pub fn libraries(&self) -> Result<Vec<String>, String> {
         let mut c = self.client()?;
         let mut names = match self.call(&mut c, Request::Namespaces)? {
@@ -303,12 +320,12 @@ impl Book {
             _ => Vec::new(),
         };
         names.retain(|n| n != ME && !n.starts_with("ch-"));
-        // Libraries holding contacts (a family's address book), and empty
-        // ones (just made, waiting for their first records); others
+        // Libraries holding contacts (a family's address book), and those
+        // made for contacts (ADR-0032; a new one, empty yet); others
         // (calendars, photos) are left to the apps for them.
         names.retain(|n| {
-            let empty = matches!(self.call(&mut c, Request::NsInfo { ns: n.clone() }), Ok(Response::Namespace(v)) if v.records == 0);
-            empty || libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
+            made_for(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![format!("type={LIBRARY_TYPE}")], at: None }), "contacts")
+                || libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
         });
         names.sort_by_key(|n| n.to_lowercase());
         names.push(ME.into());
