@@ -101,7 +101,7 @@ fn build(gapp: &adw::Application) {
     side_box.append(&search);
     side_box.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build());
     side_box.append(&status);
-    let add = gtk::Button::from_icon_name("list-add-symbolic");
+    let add = gtk::Button::builder().child(&adw::ButtonContent::builder().icon_name("list-add-symbolic").label("New").build()).css_classes(["suggested-action"]).build();
     add.set_tooltip_text(Some("New contact in the library picked on the left"));
     let side_header = adw::HeaderBar::new();
     side_header.pack_start(&add);
@@ -341,7 +341,7 @@ fn subtitle(c: &Contact) -> String {
 }
 
 fn empty_page() -> adw::StatusPage {
-    adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No contact selected").description("Pick one, or add one with +: it goes into the library picked on the left. Your address book is your own library me: every device of yours has it.").build()
+    adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No contact selected").description("Pick one, or add one with New: it goes into the library picked on the left. Your address book is your own library me: every device of yours has it.").build()
 }
 
 fn show_related(me: &Rc<App>, group: &adw::PreferencesGroup, c: &Contact, items: Vec<retifs_contacts_core::Related>) {
