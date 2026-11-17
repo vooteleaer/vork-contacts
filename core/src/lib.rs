@@ -164,6 +164,25 @@ impl Related {
     }
 }
 
+/// What this device may do in a library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Grant,
+}
+
+fn access_of(v: &libretifs::NsView) -> Access {
+    let rights = v.writers.iter().find(|(w, _)| *w == v.own_writer).map(|(_, r)| r.clone()).unwrap_or_default();
+    if rights.iter().any(|r| r == "grant") {
+        Access::Grant
+    } else if rights.iter().any(|r| r == "write") {
+        Access::Write
+    } else {
+        Access::Read
+    }
+}
+
 /// The connection to `retifsd`: a small runtime for libretifs' async client.
 pub struct Book {
     rt: tokio::runtime::Runtime,
@@ -207,7 +226,71 @@ impl Book {
         Ok(names)
     }
 
-    /// The libraries holding contacts: `me` first, then the rest by name.
+    /// The libraries this device may add records to (a new contact's place):
+    /// `me` last, the rest by name.
+    pub fn writable_libraries(&self) -> Result<Vec<String>, String> {
+        let mut c = self.client()?;
+        let mut names = match self.call(&mut c, Request::Namespaces)? {
+            Response::Names { names } => names,
+            _ => Vec::new(),
+        };
+        names.retain(|n| n != ME && !n.starts_with("ch-"));
+        names.retain(|n| matches!(self.call(&mut c, Request::NsInfo { ns: n.clone() }), Ok(Response::Namespace(v)) if access_of(&v) != Access::Read));
+        names.sort_by_key(|n| n.to_lowercase());
+        names.push(ME.into());
+        Ok(names)
+    }
+
+    /// What a library's box in the sidebar says: contacts, access, whether it's yours.
+    pub fn library_line(&self, ns: &str, contacts: usize) -> String {
+        let count = match contacts {
+            1 => "1 contact".to_string(),
+            n => format!("{n} contacts"),
+        };
+        if ns == ME {
+            return format!("{count} · your address book");
+        }
+        let Ok(mut c) = self.client() else { return count };
+        match self.call(&mut c, Request::NsInfo { ns: ns.into() }) {
+            Ok(Response::Namespace(v)) => {
+                let access = match access_of(&v) {
+                    Access::Read => "read only",
+                    Access::Write => "read and write",
+                    Access::Grant => "read, write and invite",
+                };
+                // The address names its creator: this device's writer key when it's yours.
+                let yours = v.address.split(':').nth(2).is_some_and(|creator| creator == v.own_writer);
+                if yours { format!("{count} · {access} · yours") } else { format!("{count} · {access}") }
+            }
+            _ => count,
+        }
+    }
+
+    /// Public libraries heard announced on the network (ADR-0029) that hold
+    /// contacts, newest first.
+    pub fn heard(&self) -> Result<Vec<libretifs::HeardLibrary>, String> {
+        let mut c = self.client()?;
+        match self.call(&mut c, Request::HeardLibraries)? {
+            Response::Heard { libraries } => Ok(libraries.into_iter().filter(|l| !l.readable || l.has.iter().any(|(t, _)| libretifs::types::is(t, TYPE))).collect()),
+            _ => Err("unexpected answer".into()),
+        }
+    }
+
+    /// Joins a heard library, lazily, asking the node that announced it
+    /// first. Its name here.
+    pub fn join_heard(&self, l: &libretifs::HeardLibrary) -> Result<String, String> {
+        let base = libretifs::link::suggest_name(if l.name.trim().is_empty() { "library" } else { &l.name });
+        let mut c = self.client()?;
+        let taken = match self.call(&mut c, Request::Namespaces)? {
+            Response::Names { names } => names,
+            _ => Vec::new(),
+        };
+        let name = std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}-{i}"))).find(|n| !taken.contains(n)).expect("a free name");
+        self.call(&mut c, Request::NsJoin { ns: name.clone(), address: l.address.clone(), from: vec![l.node.clone()], lazy: true })?;
+        Ok(name)
+    }
+
+    /// The libraries holding contacts: the rest by name, `me` last.
     pub fn libraries(&self) -> Result<Vec<String>, String> {
         let mut c = self.client()?;
         let mut names = match self.call(&mut c, Request::Namespaces)? {
@@ -221,7 +304,7 @@ impl Book {
             libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
         });
         names.sort_by_key(|n| n.to_lowercase());
-        names.insert(0, ME.into());
+        names.push(ME.into());
         Ok(names)
     }
 

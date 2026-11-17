@@ -1,7 +1,11 @@
 //! retifs Contacts for Linux: native GTK 4 / libadwaita over the shared core.
-//! A list of the contacts in the user's address book (`me`) and their other
-//! libraries, searchable; a card to read and edit one (ADR-0024 keys). It
-//! updates as the libraries change, from this device or another.
+//! The retifs apps' layout: on the left Announces and the libraries holding
+//! contacts (each shown or hidden; the one picked is where + adds), in the
+//! middle their contacts, searchable, and on the right a card to read and
+//! edit one (ADR-0024 keys). It updates as the libraries change, from this
+//! device or another.
+
+mod announces;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,7 +24,7 @@ fn main() -> glib::ExitCode {
 
 /// Runs `work` on a worker thread (daemon calls block), then `then` with its
 /// result on the UI thread.
-fn bg<T: Send + 'static>(book: &Arc<Book>, work: impl FnOnce(&Book) -> T + Send + 'static, then: impl FnOnce(T) + 'static) {
+pub(crate) fn bg<T: Send + 'static>(book: &Arc<Book>, work: impl FnOnce(&Book) -> T + Send + 'static, then: impl FnOnce(T) + 'static) {
     let book = book.clone();
     glib::spawn_future_local(async move {
         if let Ok(r) = gio::spawn_blocking(move || work(&book)).await {
@@ -39,14 +43,22 @@ struct Card {
     fields: Vec<(&'static str, adw::EntryRow)>,
     multi: Vec<(&'static str, Rc<RefCell<Vec<(gtk::DropDown, adw::EntryRow)>>>)>,
     library: adw::ComboRow,
+    /// The libraries `library` offers.
+    choices: Vec<String>,
 }
 
-struct App {
-    book: Arc<Book>,
-    window: adw::ApplicationWindow,
+pub(crate) struct App {
+    pub(crate) book: Arc<Book>,
+    pub(crate) window: adw::ApplicationWindow,
     list: gtk::ListBox,
     search: gtk::SearchEntry,
-    scope: gtk::DropDown,
+    /// The libraries holding contacts, a row each: shown or not, picked or not.
+    lib_list: gtk::ListBox,
+    shown: RefCell<Vec<(String, gtk::CheckButton)>>,
+    /// Where + adds a contact: the library picked on the left.
+    target: RefCell<String>,
+    /// Every library a contact can be added to (a new card's choice).
+    writable: RefCell<Vec<String>>,
     libraries: RefCell<Vec<String>>,
     contacts: RefCell<Vec<Contact>>,
     card_bin: adw::Bin,
@@ -55,36 +67,48 @@ struct App {
     delete: gtk::Button,
     card: RefCell<Option<Card>>,
     counts: RefCell<HashMap<String, u64>>,
-    status: gtk::Label,
+    pub(crate) status: gtk::Label,
 }
 
 fn build(gapp: &adw::Application) {
     let book = Arc::new(Book::new());
 
-    // Sidebar: library, search, list.
-    let scope = gtk::DropDown::from_strings(&["All libraries"]);
-    scope.set_hexpand(true);
-    let search = gtk::SearchEntry::builder().placeholder_text("Search contacts").build();
+    // Left: Announces, then the libraries.
+    let announces = gtk::Button::builder().label("Announces").tooltip_text("Public libraries with contacts heard on the network").build();
+    let lib_list = gtk::ListBox::new();
+    lib_list.add_css_class("navigation-sidebar");
+    lib_list.set_selection_mode(gtk::SelectionMode::Single);
+    let lib_label = gtk::Label::builder().label("Libraries").xalign(0.0).css_classes(["heading"]).margin_start(12).margin_top(6).build();
+    let lib_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let ann_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_start(12).margin_end(12).margin_top(6).build();
+    ann_box.append(&announces);
+    lib_box.append(&ann_box);
+    lib_box.append(&lib_label);
+    lib_box.append(&gtk::ScrolledWindow::builder().child(&lib_list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build());
+    let lib_view = adw::ToolbarView::new();
+    lib_view.add_top_bar(&adw::HeaderBar::new());
+    lib_view.set_content(Some(&lib_box));
+    let lib_page = adw::NavigationPage::builder().title("Contacts").child(&lib_view).build();
+
+    // Middle: search and the contacts of the libraries shown.
+    let search = gtk::SearchEntry::builder().placeholder_text("Search contacts").margin_start(12).margin_end(12).margin_top(6).build();
     let list = gtk::ListBox::new();
     list.add_css_class("navigation-sidebar");
-    let status = gtk::Label::builder().label("").xalign(0.0).margin_start(12).margin_bottom(6).build();
+    let status = gtk::Label::builder().label("").xalign(0.0).margin_start(12).margin_bottom(6).wrap(true).build();
     status.add_css_class("dim-label");
     status.add_css_class("caption");
     let side_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    let controls = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_top(6).build();
-    controls.append(&scope);
-    controls.append(&search);
-    side_box.append(&controls);
+    side_box.append(&search);
     side_box.append(&gtk::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build());
     side_box.append(&status);
     let add = gtk::Button::from_icon_name("list-add-symbolic");
-    add.set_tooltip_text(Some("New contact"));
+    add.set_tooltip_text(Some("New contact in the library picked on the left"));
     let side_header = adw::HeaderBar::new();
     side_header.pack_start(&add);
     let side_view = adw::ToolbarView::new();
     side_view.add_top_bar(&side_header);
     side_view.set_content(Some(&side_box));
-    let side_page = adw::NavigationPage::builder().title("Contacts").child(&side_view).build();
+    let side_page = adw::NavigationPage::builder().title("People").child(&side_view).build();
 
     // Content: the card.
     let title = adw::WindowTitle::new("Contacts", "");
@@ -104,15 +128,20 @@ fn build(gapp: &adw::Application) {
     content.set_content(Some(&card_bin));
     let content_page = adw::NavigationPage::builder().title("Contact").child(&content).build();
 
-    let split = adw::NavigationSplitView::builder().sidebar(&side_page).content(&content_page).build();
-    let window = adw::ApplicationWindow::builder().application(gapp).title("Contacts").default_width(900).default_height(640).content(&split).build();
+    let inner = adw::NavigationSplitView::builder().sidebar(&side_page).content(&content_page).build();
+    let inner_page = adw::NavigationPage::builder().title("People").child(&inner).build();
+    let split = adw::NavigationSplitView::builder().sidebar(&lib_page).content(&inner_page).min_sidebar_width(220.0).max_sidebar_width(280.0).build();
+    let window = adw::ApplicationWindow::builder().application(gapp).title("Contacts").default_width(1180).default_height(700).content(&split).build();
 
     let me = Rc::new(App {
         book,
         window: window.clone(),
         list: list.clone(),
         search: search.clone(),
-        scope: scope.clone(),
+        lib_list: lib_list.clone(),
+        shown: RefCell::new(Vec::new()),
+        target: RefCell::new(ME.into()),
+        writable: RefCell::new(vec![ME.into()]),
         libraries: RefCell::new(vec![ME.into()]),
         contacts: RefCell::new(Vec::new()),
         card_bin,
@@ -130,7 +159,17 @@ fn build(gapp: &adw::Application) {
     }
     {
         let me = me.clone();
-        scope.connect_selected_notify(move |_| reload(&me));
+        lib_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let ns = me.libraries.borrow().get(row.index() as usize).cloned();
+            if let Some(ns) = ns {
+                *me.target.borrow_mut() = ns;
+            }
+        });
+    }
+    {
+        let me = me.clone();
+        announces.connect_clicked(move |_| announces::open(&me));
     }
     {
         let me = me.clone();
@@ -156,28 +195,17 @@ fn build(gapp: &adw::Application) {
     }
 
     // Libraries, then contacts; again when a library shown changes.
-    let me2 = me.clone();
-    bg(&me.book, |b| b.libraries(), move |r| {
-        match r {
-            Ok(libs) => set_libraries(&me2, libs),
-            Err(e) => me2.status.set_text(&format!("retifsd: {e}")),
-        }
-        reload(&me2);
-        open_on_start(&me2);
-    });
+    load_libraries(&me);
+    open_on_start(&me);
     watch_changes(&me, Arc::new(Book::new()), HashMap::new());
     snapshot_on_request(&window);
     window.present();
 }
 
 impl App {
-    /// The libraries the list shows: the chosen one, or all.
+    /// The libraries the list shows: those ticked on the left.
     fn scope(&self) -> Vec<String> {
-        let libs = self.libraries.borrow();
-        match self.scope.selected() {
-            0 => libs.clone(),
-            i => libs.get(i as usize - 1).cloned().into_iter().collect(),
-        }
+        self.shown.borrow().iter().filter(|(_, c)| c.is_active()).map(|(n, _)| n.clone()).collect()
     }
 
     /// The contacts the search lets through, in list order.
@@ -187,16 +215,63 @@ impl App {
     }
 }
 
-fn set_libraries(me: &Rc<App>, libs: Vec<String>) {
-    let mut items = vec!["All libraries".to_string()];
-    items.extend(libs.iter().map(|l| if l == ME { "Mine (me)".into() } else { l.clone() }));
-    let model = gtk::StringList::new(&items.iter().map(String::as_str).collect::<Vec<_>>());
-    *me.libraries.borrow_mut() = libs;
-    me.scope.set_model(Some(&model));
-    me.scope.set_selected(0);
+/// The libraries (those holding contacts, and every one a contact can be
+/// added to), then their contacts.
+pub(crate) fn load_libraries(me: &Rc<App>) {
+    let me2 = me.clone();
+    bg(&me.book, |b| {
+        let libs = b.libraries();
+        let writable = b.writable_libraries().unwrap_or_else(|_| vec![ME.into()]);
+        // Each library's line: its contacts, access, whether it's yours.
+        let lines: HashMap<String, String> = match &libs {
+            Ok(l) => l
+                .iter()
+                .map(|ns| {
+                    let n = b.contacts(std::slice::from_ref(ns)).map(|c| c.len()).unwrap_or(0);
+                    (ns.clone(), b.library_line(ns, n))
+                })
+                .collect(),
+            Err(_) => HashMap::new(),
+        };
+        (libs, writable, lines)
+    }, move |(r, writable, lines)| {
+        *me2.writable.borrow_mut() = writable;
+        match r {
+            Ok(libs) => set_libraries(&me2, libs, &lines),
+            Err(e) => me2.status.set_text(&format!("retifsd: {e}")),
+        }
+        reload(&me2);
+    });
 }
 
-fn reload(me: &Rc<App>) {
+fn set_libraries(me: &Rc<App>, libs: Vec<String>, lines: &HashMap<String, String>) {
+    // Ticks kept for the libraries already listed; a new one shown.
+    let was: HashMap<String, bool> = me.shown.borrow().iter().map(|(n, c)| (n.clone(), c.is_active())).collect();
+    me.lib_list.remove_all();
+    let mut shown = Vec::new();
+    let target = me.target.borrow().clone();
+    for ns in &libs {
+        let check = gtk::CheckButton::builder().active(was.get(ns).copied().unwrap_or(true)).valign(gtk::Align::Center).tooltip_text("Show its contacts").build();
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(if ns == ME { "Mine (me)" } else { ns.as_str() }))
+            .subtitle(glib::markup_escape_text(lines.get(ns).map(String::as_str).unwrap_or("")))
+            .subtitle_lines(2)
+            .activatable(true)
+            .build();
+        row.add_prefix(&check);
+        let me2 = me.clone();
+        check.connect_toggled(move |_| reload(&me2));
+        me.lib_list.append(&row);
+        if *ns == target {
+            me.lib_list.select_row(Some(&row));
+        }
+        shown.push((ns.clone(), check));
+    }
+    *me.shown.borrow_mut() = shown;
+    *me.libraries.borrow_mut() = libs;
+}
+
+pub(crate) fn reload(me: &Rc<App>) {
     let scope = me.scope();
     let me2 = me.clone();
     bg(&me.book, move |b| (b.contacts(&scope), b.change_counts(&scope)), move |(r, counts)| {
@@ -256,7 +331,7 @@ fn subtitle(c: &Contact) -> String {
 }
 
 fn empty_page() -> adw::StatusPage {
-    adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No contact selected").description("Pick one, or add one with +. Your address book is your own library me: every device of yours has it.").build()
+    adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No contact selected").description("Pick one, or add one with +: it goes into the library picked on the left. Your address book is your own library me: every device of yours has it.").build()
 }
 
 fn show_related(me: &Rc<App>, group: &adw::PreferencesGroup, c: &Contact, items: Vec<retifs_contacts_core::Related>) {
@@ -288,7 +363,7 @@ fn show_related(me: &Rc<App>, group: &adw::PreferencesGroup, c: &Contact, items:
 
 /// Opens a contact's card (None: a new one).
 fn open_card(me: &Rc<App>, contact: Option<Contact>) {
-    let ns = contact.as_ref().map(|c| c.ns.clone()).unwrap_or_else(|| me.scope().first().cloned().filter(|_| me.scope.selected() > 0).unwrap_or_else(|| ME.into()));
+    let ns = contact.as_ref().map(|c| c.ns.clone()).unwrap_or_else(|| me.target.borrow().clone());
     let c = contact.clone().unwrap_or_else(|| Contact::new(&ns));
     let page = adw::PreferencesPage::new();
 
@@ -361,10 +436,12 @@ fn open_card(me: &Rc<App>, contact: Option<Contact>) {
         multi.push((kind, rows));
     }
 
-    let where_group = adw::PreferencesGroup::builder().title("Library").description("Your own address book is me; a club's library is shared with its members.").build();
-    let libs = me.libraries.borrow().clone();
-    let library = adw::ComboRow::builder().title("Kept in").model(&gtk::StringList::new(&libs.iter().map(String::as_str).collect::<Vec<_>>())).build();
-    library.set_selected(libs.iter().position(|l| *l == c.ns).unwrap_or(0) as u32);
+    let where_group = adw::PreferencesGroup::builder().title("Library").description("Your own address book is me; a club's library is shared with its members. A new contact can go into any library you may write to.").build();
+    // A new one: every library it may go into; a saved one: where it is.
+    let libs = if contact.is_none() { me.writable.borrow().clone() } else { vec![c.ns.clone()] };
+    let names: Vec<&str> = libs.iter().map(|l| if l == ME { "Mine (me)" } else { l.as_str() }).collect();
+    let library = adw::ComboRow::builder().title("Kept in").model(&gtk::StringList::new(&names)).build();
+    library.set_selected(libs.iter().position(|l| *l == c.ns).unwrap_or(libs.len().saturating_sub(1)) as u32);
     // Moving a contact to another library isn't done yet: new ones choose.
     library.set_sensitive(contact.is_none());
     where_group.add(&library);
@@ -382,7 +459,7 @@ fn open_card(me: &Rc<App>, contact: Option<Contact>) {
     me.title.set_title(&if contact.is_some() { c.display_name() } else { "New contact".into() });
     me.title.set_subtitle(&if c.ns == ME { "your address book".into() } else { format!("in {}", c.ns) });
     me.card_bin.set_child(Some(&page));
-    *me.card.borrow_mut() = Some(Card { before: contact, ns, fields, multi, library });
+    *me.card.borrow_mut() = Some(Card { before: contact, ns, fields, multi, library, choices: libs });
 }
 
 fn add_multi_row(group: &adw::PreferencesGroup, rows: &Rc<RefCell<Vec<(gtk::DropDown, adw::EntryRow)>>>, label: &str, value: &str) {
@@ -412,8 +489,7 @@ fn save_card(me: &Rc<App>) {
     let Some(card) = card.as_ref() else { return };
     let mut c = card.before.clone().unwrap_or_else(|| Contact::new(&card.ns));
     if card.before.is_none() {
-        let libs = me.libraries.borrow();
-        c.ns = libs.get(card.library.selected() as usize).cloned().unwrap_or_else(|| ME.into());
+        c.ns = card.choices.get(card.library.selected() as usize).cloned().unwrap_or_else(|| ME.into());
     }
     for (key, row) in &card.fields {
         c.set(key, &row.text());
@@ -428,8 +504,14 @@ fn save_card(me: &Rc<App>) {
     bg(&me.book, move |b| b.save(&c, before.as_ref()), move |r| match r {
         Ok(saved) => {
             me2.status.set_text(&format!("Saved {}", saved.display_name()));
+            let new_library = !me2.libraries.borrow().contains(&saved.ns);
             open_card(&me2, Some(saved));
-            reload(&me2);
+            if new_library {
+                // Its first contact: the library joins the list on the left.
+                load_libraries(&me2);
+            } else {
+                reload(&me2);
+            }
         }
         Err(e) => {
             me2.save.set_sensitive(true);

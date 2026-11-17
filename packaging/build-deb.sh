@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds retifs-contacts_<version>_<arch>.deb: the GTK 4 / libadwaita Contacts app.
-# GTK 4.12 and libadwaita 1.4 or newer: Debian 13, Ubuntu 24.04. Built on
+# GTK 4.12 and libadwaita 1.5 or newer: Debian 13, Ubuntu 24.04. Built on
 # such a machine (it links the system's libraries); needs the retifs package.
 # arm64 on an amd64 machine: with the arm64 libraries installed (dpkg
 # multiarch: libgtk-4-dev:arm64 libadwaita-1-dev:arm64) and
@@ -58,7 +58,7 @@ Version: $DEBVER
 Architecture: $ARCH
 Maintainer: retifs <https://github.com/vooteleaer/retifs>
 Installed-Size: $SIZE
-Depends: retifs, libc6 (>= $GLIBC), libgtk-4-1 (>= 4.12), libadwaita-1-0 (>= 1.4)
+Depends: retifs, libc6 (>= $GLIBC), libgtk-4-1 (>= 4.12), libadwaita-1-0 (>= 1.5)
 Section: utils
 Priority: optional
 Description: retifs Contacts
