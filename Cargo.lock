@@ -561,6 +561,7 @@ version = "0.6.0"
 dependencies = [
  "gtk4",
  "libadwaita",
+ "libretifs",
  "retifs-contacts-core",
 ]
 
