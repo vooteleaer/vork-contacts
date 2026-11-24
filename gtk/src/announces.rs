@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
-use libretifs::HeardLibrary;
+use libvork::HeardLibrary;
 
 use crate::{bg, load_libraries, App};
 
 fn holds(l: &HeardLibrary) -> String {
     l.has
         .iter()
-        .filter(|(t, _)| libretifs::types::is(t, libretifs::types::PERSON))
+        .filter(|(t, _)| libvork::types::is(t, libvork::types::PERSON))
         .map(|(_, n)| if *n == 1 { "1 contact".to_string() } else { format!("{n} contacts") })
         .collect::<Vec<_>>()
         .join(" · ")
@@ -56,7 +56,7 @@ pub fn open(me: &Rc<App>) {
                     let sub = if l.readable {
                         format!("{}\n{} · from <{}…>, {} hop(s), {}", l.about, holds(l), &l.node[..8.min(l.node.len())], l.hops, ago(l.heard_ms))
                     } else {
-                        format!("Needs a newer retifs (announce v{}, format {})", l.v, l.fmt)
+                        format!("Needs a newer vØrk storage (announce v{}, format {})", l.v, l.fmt)
                     };
                     let title = if l.name.is_empty() { "A public library".to_string() } else { l.name.clone() };
                     let row = adw::ActionRow::builder().title(glib::markup_escape_text(&title)).subtitle(glib::markup_escape_text(&sub)).subtitle_lines(3).build();

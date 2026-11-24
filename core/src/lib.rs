@@ -1,4 +1,4 @@
-//! Contacts on retifs: the `type=contact` records of ADR-0024, in the user's
+//! Contacts on vØrk storage: the `type=contact` records of ADR-0024, in the user's
 //! own library `me` (their address book, the same records ADR-0020 uses to
 //! share with people) and in any library holding contacts (a club's shared
 //! address book). Front ends (GTK now, others later) share this.
@@ -6,12 +6,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use libretifs::{AttrValue, Client, RecordView, Request, Response};
+use libvork::{AttrValue, Client, RecordView, Request, Response};
 
 /// The user's own library: their address book.
 pub const ME: &str = "me";
 /// What a contact is (ADR-0025): Haiku People's type.
-pub const TYPE: &str = libretifs::types::PERSON;
+pub const TYPE: &str = libvork::types::PERSON;
 
 /// The labelled kinds of value a contact has several of (`email:work`).
 pub const MULTI: [&str; 3] = ["email", "phone", "address"];
@@ -28,7 +28,7 @@ pub const FIELDS: [(&str, &str); 8] = [
 ];
 
 /// A contact: where it lives, its record (none until saved), its values.
-/// Keys other than the ones this app edits (`retifs:node`, `lxmf`, an app's
+/// Keys other than the ones this app edits (`vork:node`, `lxmf`, an app's
 /// own) are kept as they are.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contact {
@@ -165,9 +165,9 @@ impl Related {
 }
 
 /// The record that says what a library is for (ADR-0032).
-pub const LIBRARY_TYPE: &str = "retifs.library";
+pub const LIBRARY_TYPE: &str = "vork.library";
 
-/// Whether a library's `retifs.library` records (the answer to a query for
+/// Whether a library's `vork.library` records (the answer to a query for
 /// them) say it's for `word`: `for` a list, or words separated by commas.
 pub fn made_for(answer: Result<Response, String>, word: &str) -> bool {
     let Ok(Response::Records { records }) = answer else { return false };
@@ -189,7 +189,7 @@ pub enum Access {
     Grant,
 }
 
-fn access_of(v: &libretifs::NsView) -> Access {
+fn access_of(v: &libvork::NsView) -> Access {
     // Made here (the address names this device's writer as its creator):
     // all rights, grants recorded or not yet.
     if v.address.split(':').nth(2).is_some_and(|creator| creator == v.own_writer) {
@@ -205,7 +205,7 @@ fn access_of(v: &libretifs::NsView) -> Access {
     }
 }
 
-/// The connection to `retifsd`: a small runtime for libretifs' async client.
+/// The connection to `vorkd`: a small runtime for libvork' async client.
 pub struct Book {
     rt: tokio::runtime::Runtime,
     store: PathBuf,
@@ -218,10 +218,10 @@ impl Default for Book {
 }
 
 impl Book {
-    /// The daemon of the default store (`$RETIFS_STORE`, else the platform default).
+    /// The daemon of the default store (`$VORK_STORE`, else the platform default).
     pub fn new() -> Self {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a tokio runtime");
-        Book { rt, store: libretifs::default_store_dir() }
+        Book { rt, store: libvork::default_store_dir() }
     }
 
     fn client(&self) -> Result<Client, String> {
@@ -290,18 +290,18 @@ impl Book {
 
     /// Public libraries heard announced on the network (ADR-0029) that hold
     /// contacts, newest first.
-    pub fn heard(&self) -> Result<Vec<libretifs::HeardLibrary>, String> {
+    pub fn heard(&self) -> Result<Vec<libvork::HeardLibrary>, String> {
         let mut c = self.client()?;
         match self.call(&mut c, Request::HeardLibraries)? {
-            Response::Heard { libraries } => Ok(libraries.into_iter().filter(|l| !l.readable || l.has.iter().any(|(t, _)| libretifs::types::is(t, TYPE))).collect()),
+            Response::Heard { libraries } => Ok(libraries.into_iter().filter(|l| !l.readable || l.has.iter().any(|(t, _)| libvork::types::is(t, TYPE))).collect()),
             _ => Err("unexpected answer".into()),
         }
     }
 
     /// Joins a heard library, lazily, asking the node that announced it
     /// first. Its name here.
-    pub fn join_heard(&self, l: &libretifs::HeardLibrary) -> Result<String, String> {
-        let base = libretifs::link::suggest_name(if l.name.trim().is_empty() { "library" } else { &l.name });
+    pub fn join_heard(&self, l: &libvork::HeardLibrary) -> Result<String, String> {
+        let base = libvork::link::suggest_name(if l.name.trim().is_empty() { "library" } else { &l.name });
         let mut c = self.client()?;
         let taken = match self.call(&mut c, Request::Namespaces)? {
             Response::Names { names } => names,
@@ -325,7 +325,7 @@ impl Book {
         // (calendars, photos) are left to the apps for them.
         names.retain(|n| {
             made_for(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![format!("type={LIBRARY_TYPE}")], at: None }), "contacts")
-                || libretifs::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
+                || libvork::types::terms(TYPE).into_iter().any(|t| matches!(self.call(&mut c, Request::Query { ns: n.clone(), terms: vec![t], at: None }), Ok(Response::Records { records }) if !records.is_empty()))
         });
         names.sort_by_key(|n| n.to_lowercase());
         names.push(ME.into());
@@ -338,7 +338,7 @@ impl Book {
         let mut out = Vec::new();
         for ns in libraries {
             // Under the type and the name it had before (ADR-0025).
-            for term in libretifs::types::terms(TYPE) {
+            for term in libvork::types::terms(TYPE) {
                 let req = Request::Query { ns: ns.clone(), terms: vec![term], at: None };
                 match self.call(&mut c, req) {
                     Ok(Response::Records { records }) => out.extend(records.iter().map(|r| Contact::from_record(ns, r))),
@@ -438,7 +438,7 @@ impl Book {
 
     /// Waits until one of the libraries in `known` (with their change counts)
     /// changes, for at most `timeout`: whether one did, its count in `known`
-    /// brought up to date. retifsd answers the moment a change comes, so a
+    /// brought up to date. vorkd answers the moment a change comes, so a
     /// front end waiting on this (on a thread, with a `Book` of its own)
     /// shows a contact at once instead of asking every few seconds.
     pub fn wait_change(&self, known: &mut HashMap<String, u64>, timeout: std::time::Duration) -> bool {
@@ -447,7 +447,7 @@ impl Book {
             std::thread::sleep(timeout.min(std::time::Duration::from_secs(5)));
             return false;
         }
-        match self.rt.block_on(libretifs::watch_any(watches, timeout)) {
+        match self.rt.block_on(libvork::watch_any(watches, timeout)) {
             Ok(Some((ns, count))) => {
                 known.insert(ns, count);
                 // Changes come in bursts (a sync merging many): a second
@@ -458,7 +458,7 @@ impl Book {
                 true
             }
             Ok(None) => false,
-            // retifsd away (restarting): not at once again.
+            // vorkd away (restarting): not at once again.
             Err(_) => {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 false

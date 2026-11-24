@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Contacts
+GenericName=Contacts
+Comment=Your contacts, kept in your own vØrk storage library on every device of yours
+Exec=vork-contacts
+Icon=org.vork.Contacts
+Terminal=false
+Categories=Office;ContactManagement;
+Keywords=contacts;people;address book;vork;
+StartupNotify=true

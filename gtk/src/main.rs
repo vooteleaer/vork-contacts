@@ -1,5 +1,5 @@
-//! retifs Contacts for Linux: native GTK 4 / libadwaita over the shared core.
-//! The retifs apps' layout: on the left Announces and the libraries holding
+//! vØrk Contacts for Linux: native GTK 4 / libadwaita over the shared core.
+//! The vØrk storage apps' layout: on the left Announces and the libraries holding
 //! contacts (each shown or hidden; the one picked is where + adds), in the
 //! middle their contacts, searchable, and on the right a card to read and
 //! edit one (ADR-0024 keys). It updates as the libraries change, from this
@@ -14,10 +14,10 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use retifs_contacts_core::{Book, Contact, FIELDS, ME, MULTI};
+use vork_contacts_core::{Book, Contact, FIELDS, ME, MULTI};
 
 fn main() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id("org.retifs.Contacts").build();
+    let app = adw::Application::builder().application_id("org.vork.Contacts").build();
     app.connect_activate(build);
     app.run()
 }
@@ -248,7 +248,7 @@ pub(crate) fn load_libraries(me: &Rc<App>) {
         *me2.writable.borrow_mut() = writable;
         match r {
             Ok(libs) => set_libraries(&me2, libs, &lines),
-            Err(e) => me2.status.set_text(&format!("retifsd: {e}")),
+            Err(e) => me2.status.set_text(&format!("vorkd: {e}")),
         }
         reload(&me2);
     });
@@ -294,7 +294,7 @@ pub(crate) fn reload(me: &Rc<App>) {
     });
 }
 
-/// Reloads when a library shown changes: retifsd says so the moment it
+/// Reloads when a library shown changes: vorkd says so the moment it
 /// does (`Book::wait_change`), waited for on a `Book` of its own so
 /// nothing else is held up meanwhile.
 fn watch_changes(me: &Rc<App>, watcher: Arc<Book>, mut known: HashMap<String, u64>) {
@@ -344,7 +344,7 @@ fn empty_page() -> adw::StatusPage {
     adw::StatusPage::builder().icon_name("avatar-default-symbolic").title("No contact selected").description("Pick one, or add one with New: it goes into the library picked on the left. Your address book is your own library me: every device of yours has it.").build()
 }
 
-fn show_related(me: &Rc<App>, group: &adw::PreferencesGroup, c: &Contact, items: Vec<retifs_contacts_core::Related>) {
+fn show_related(me: &Rc<App>, group: &adw::PreferencesGroup, c: &Contact, items: Vec<vork_contacts_core::Related>) {
     group.set_visible(!items.is_empty());
     for r in items {
         let when = r.when.replace('T', " ");
@@ -565,9 +565,9 @@ fn delete_card(me: &Rc<App>) {
     dialog.present();
 }
 
-/// RETIFS_CONTACTS_OPEN=<name>: that contact's card on start (demos).
+/// VORK_CONTACTS_OPEN=<name>: that contact's card on start (demos).
 fn open_on_start(me: &Rc<App>) {
-    let Ok(name) = std::env::var("RETIFS_CONTACTS_OPEN") else { return };
+    let Ok(name) = std::env::var("VORK_CONTACTS_OPEN") else { return };
     let me2 = me.clone();
     glib::timeout_add_seconds_local_once(2, move || {
         let c = me2.contacts.borrow().iter().find(|c| c.display_name() == name).cloned();
@@ -578,10 +578,10 @@ fn open_on_start(me: &Rc<App>) {
     });
 }
 
-/// RETIFS_CONTACTS_SNAPSHOT=<file.png>: the window drawn to a file every 2 s
+/// VORK_CONTACTS_SNAPSHOT=<file.png>: the window drawn to a file every 2 s
 /// (demos and screenshots without a screen grab).
 fn snapshot_on_request(window: &adw::ApplicationWindow) {
-    let Ok(path) = std::env::var("RETIFS_CONTACTS_SNAPSHOT") else { return };
+    let Ok(path) = std::env::var("VORK_CONTACTS_SNAPSHOT") else { return };
     let window = window.clone();
     glib::timeout_add_seconds_local(2, move || {
         let paintable = gtk::WidgetPaintable::new(Some(&window));
