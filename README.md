@@ -1,6 +1,6 @@
 # vØrk Contacts
 
-An address book on [vØrk storage](https://github.com/vooteleaer/vork): the `type=contact` records of storage ADR-0024 in your own library `me` (every device of yours has them) and in shared libraries (a family's address book is a club's library).
+An address book on [vØrk storage](https://github.com/vooteleaer/vork-storage): the `type=contact` records of storage ADR-0024 in your own library `me` (every device of yours has them) and in shared libraries (a family's address book is a club's library).
 
 > A demo app of vØrk storage, the storage that runs as an app on [vØrk](https://github.com/vooteleaer/vork). Ported from retifs-contacts, the same app for vØrk storage's predecessor.
 
@@ -11,7 +11,7 @@ An address book on [vØrk storage](https://github.com/vooteleaer/vork): the `typ
 
 `core/` talks to `vorkd` through libvork; `gtk/` is the Linux front end (GTK 4, libadwaita). The vØrk Android app uses `core/` for Android's own Contacts; others (Windows, Haiku) come later over the same core.
 
-It builds against the [vork](https://github.com/vooteleaer/vork) repository checked out next to this one (`../vork`). Build the GTK app on Linux (or WSL): `cargo build -p vork-contacts-gtk`. For demos, `VORK_CONTACTS_OPEN=<name>` opens a contact and `VORK_CONTACTS_SNAPSHOT=<file.png>` draws the window to a file every 2 s.
+It builds against the [vork-storage](https://github.com/vooteleaer/vork-storage) repository checked out next to this one (`../vork-storage`). Build the GTK app on Linux (or WSL): `cargo build -p vork-contacts-gtk`. For demos, `VORK_CONTACTS_OPEN=<name>` opens a contact and `VORK_CONTACTS_SNAPSHOT=<file.png>` draws the window to a file every 2 s.
 
 ## License
 

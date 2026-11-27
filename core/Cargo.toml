@@ -7,5 +7,5 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-libvork = { path = "../../vork/crates/libvork" }
+libvork = { path = "../../vork-storage/crates/libvork" }
 tokio = { version = "1", features = ["rt"] }
