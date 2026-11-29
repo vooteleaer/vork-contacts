@@ -35,6 +35,8 @@ pub struct Contact {
     pub ns: String,
     pub id: Option<String>,
     pub values: BTreeMap<String, String>,
+    /// Its own picture: the record's content (a read-cap), when it has one.
+    pub picture: Option<String>,
 }
 
 impl Contact {
@@ -51,7 +53,8 @@ impl Contact {
                 _ => None,
             })
             .collect();
-        Contact { ns: ns.into(), id: Some(r.id.clone()), values }
+        let picture = r.blocks.first().filter(|cap| !cap.ends_with(":0")).cloned();
+        Contact { ns: ns.into(), id: Some(r.id.clone()), values, picture }
     }
 
     pub fn get(&self, key: &str) -> &str {
@@ -424,6 +427,66 @@ impl Book {
         None
     }
 
+    /// Makes `jpeg` (a picture, as a phone gives one) contact `contact`'s own
+    /// picture: its record's content.
+    pub fn set_picture(&self, contact: &Contact, picture: Vec<u8>) -> Result<(), String> {
+        let id = contact.id.clone().ok_or("a contact not saved yet")?;
+        let mut c = self.client()?;
+        self.call(&mut c, Request::RecordSet { ns: contact.ns.clone(), id, attrs: Vec::new(), unset: Vec::new(), data: Some(picture) }).map(|_| ())
+    }
+
+    /// A contact's profile picture, `side` pixels square, JPEG: their own
+    /// picture (the record's content: set on a phone, or brought with them)
+    /// first, its middle; else cut from their profile photo (`photo = <photo record id>`, wherever among
+    /// `libraries`, their own library first) around their face on it
+    /// (`photo.face = x1,y1,x2,y2`, fractions of the picture as shown), else
+    /// its middle. From the photo's preview (upright already), else the
+    /// photo itself when small enough.
+    pub fn picture(&self, contact: &Contact, libraries: &[String], side: u32) -> Option<Vec<u8>> {
+        let id = contact.id.as_ref()?;
+        let mut c = self.client().ok()?;
+        let get = |c: &mut Client, ns: &str, id: &str| match self.call(c, Request::RecordGet { ns: ns.into(), id: id.into() }) {
+            Ok(Response::Records { records }) => records.into_iter().next(),
+            _ => None,
+        };
+        let face = get(&mut c, &contact.ns, id).and_then(|r| {
+            let (_, v) = r.attrs.into_iter().find(|(k, _)| k == "photo.face")?;
+            let AttrValue::List(l) = v else { return None };
+            let n: Vec<f32> = l.iter().filter_map(|v| match v {
+                AttrValue::Float(f) => Some(*f as f32),
+                AttrValue::Int(i) => Some(*i as f32),
+                _ => None,
+            }).collect();
+            <[f32; 4]>::try_from(n).ok().filter(|[x1, y1, x2, y2]| x2 > x1 && y2 > y1)
+        });
+        if let Some(cap) = &contact.picture {
+            let size: u64 = cap.rsplit(':').next().and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
+            if size <= 8 << 20 {
+                if let Ok(Response::Range { data }) = self.call(&mut c, Request::ReadRange { cap: cap.clone(), ns: Some(contact.ns.clone()), offset: 0, len: size, wait_ms: 30_000 }) {
+                    if let Some(jpeg) = cut(&data, None, side) {
+                        return Some(jpeg);
+                    }
+                }
+            }
+        }
+        let photo_id = contact.values.get("photo")?;
+        let order = std::iter::once(contact.ns.clone()).chain(libraries.iter().filter(|n| **n != contact.ns).cloned());
+        for ns in order {
+            let Some(photo) = get(&mut c, &ns, photo_id) else { continue };
+            let role = |name: &str| match photo.attrs.iter().find(|(k, _)| k == &format!("block:{name}")) {
+                Some((_, AttrValue::Int(i))) if *i > 0 => photo.blocks.get(*i as usize).cloned(),
+                _ => None,
+            };
+            // The original only if small: a preview is all a face needs.
+            let small = photo.blocks.first().filter(|cap| cap.rsplit(':').next().and_then(|s| s.parse::<u64>().ok()).is_some_and(|s| s <= 8 << 20)).cloned();
+            let Some(cap) = role("preview").or(small).or_else(|| role("thumb")) else { continue };
+            let size: u64 = cap.rsplit(':').next().and_then(|s| s.parse().ok())?;
+            let Ok(Response::Range { data }) = self.call(&mut c, Request::ReadRange { cap, ns: Some(ns.clone()), offset: 0, len: size, wait_ms: 30_000 }) else { continue };
+            return cut(&data, face, side);
+        }
+        None
+    }
+
     /// Each library's change count: a front end reloads when these differ.
     pub fn change_counts(&self, libraries: &[String]) -> HashMap<String, u64> {
         let Ok(mut c) = self.client() else { return HashMap::new() };
@@ -472,6 +535,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_face_cut_out() {
+        // A 200 × 100 picture, white with a black square at 140–160, 40–60.
+        let mut img = image::RgbImage::from_pixel(200, 100, image::Rgb([255, 255, 255]));
+        for x in 140..160 {
+            for y in 40..60 {
+                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let jpeg = cut(png.get_ref(), Some([0.7, 0.4, 0.8, 0.6]), 64).unwrap();
+        let out = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!(out.dimensions(), (64, 64));
+        assert!(out.get_pixel(32, 32)[0] < 60, "the face in the middle");
+        assert!(out.get_pixel(1, 1)[0] > 200, "room round it");
+        assert!(cut(png.get_ref(), None, 32).is_some());
+    }
+
+    #[test]
     fn labelled_values() {
         let mut c = Contact::new(ME);
         c.set_multi("email", &[("".into(), "a@x.ee".into()), ("Work".into(), "a@work.ee".into()), ("work".into(), "b@work.ee".into()), ("home".into(), " ".into())]);
@@ -499,4 +581,27 @@ mod tests {
         c.set("org", "  ");
         assert_eq!(c.get("org"), "");
     }
+}
+
+/// A square of `bytes`' picture around `face` (fractions; its middle if
+/// none), with room round the face, `side` pixels, JPEG.
+pub fn cut(bytes: &[u8], face: Option<[f32; 4]>, side: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgb8();
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let (left, top, s) = match face {
+        Some([x1, y1, x2, y2]) => {
+            let (cx, cy) = ((x1 + x2) / 2.0 * w, (y1 + y2) / 2.0 * h);
+            let s = (((x2 - x1) * w).max((y2 - y1) * h) * 1.8).min(w).min(h).max(1.0);
+            ((cx - s / 2.0).clamp(0.0, w - s), (cy - s / 2.0).clamp(0.0, h - s), s)
+        }
+        None => {
+            let s = w.min(h);
+            ((w - s) / 2.0, (h - s) / 2.0, s)
+        }
+    };
+    let square = image::imageops::crop_imm(&img, left as u32, top as u32, s as u32, s as u32).to_image();
+    let small = image::imageops::resize(&square, side, side, image::imageops::FilterType::Triangle);
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&small).ok()?;
+    Some(out.into_inner())
 }

@@ -9,3 +9,5 @@ publish.workspace = true
 [dependencies]
 libvork = { path = "../../vork-storage/crates/libvork" }
 tokio = { version = "1", features = ["rt"] }
+# Profile pictures: cut from a photo around the face (jpeg, png, webp previews).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
