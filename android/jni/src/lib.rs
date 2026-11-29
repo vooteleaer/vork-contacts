@@ -106,7 +106,8 @@ pub extern "system" fn Java_org_vork_contacts_Core_libraries<'l>(mut env: JNIEnv
     let r = with(|b| match b.libraries() {
         Ok(names) => {
             let writable = b.writable_libraries().unwrap_or_default();
-            Value::Array(names.iter().map(|n| json!({ "name": n, "writable": writable.contains(n) })).collect())
+            // `me` is always listed; an app may not have been let in to it.
+            Value::Array(names.iter().filter(|n| *n != vork_contacts_core::ME || b.may_read(n)).map(|n| json!({ "name": n, "writable": writable.contains(n) })).collect())
         }
         Err(e) => error(e),
     });

@@ -460,6 +460,12 @@ impl Book {
         Ok(names)
     }
 
+    /// Whether library `ns` can be read here (an app sees only those it was let in to).
+    pub fn may_read(&self, ns: &str) -> bool {
+        let Ok(mut c) = self.client() else { return false };
+        matches!(self.call(&mut c, Request::NsInfo { ns: ns.into() }), Ok(Response::Namespace(_)))
+    }
+
     /// The contacts in `libraries`, by name.
     pub fn contacts(&self, libraries: &[String]) -> Result<Vec<Contact>, String> {
         let mut c = self.client()?;
@@ -471,8 +477,9 @@ impl Book {
                 match self.call(&mut c, req) {
                     Ok(Response::Records { records }) => out.extend(records.iter().map(|r| Contact::from_record(ns, r))),
                     Ok(_) => {}
-                    // A library not here yet (`me` before anything was saved): none.
-                    Err(e) if e.contains("no library") || e.contains("no namespace") => {}
+                    // A library not here yet (`me` before anything was saved),
+                    // or one an app wasn't let in to: none.
+                    Err(e) if e.contains("no library") || e.contains("no namespace") || e.contains("may not use") => {}
                     Err(e) => return Err(format!("{ns}: {e}")),
                 }
             }

@@ -238,6 +238,14 @@ fun App() {
                     return@Column
                 }
                 if (book.error.isNotEmpty()) Text(book.error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                if (book.libraries.isEmpty() && !book.reading) {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("No address book here yet", style = MaterialTheme.typography.titleMedium)
+                        Text("Choose the libraries holding your contacts (in vØrk storage), and let Contacts change them.")
+                        Button(onClick = { letIn.launch(VorkStorage.letIn()) }) { Text("Choose libraries…") }
+                    }
+                    return@Column
+                }
                 val dupes = book.groups.size
                 if (dupes > 0 && search.isEmpty()) {
                     Row(
