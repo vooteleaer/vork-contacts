@@ -110,6 +110,18 @@ class AddressBook(val context: Context) {
     var groups by mutableStateOf<List<Group>>(emptyList())
     var reading by mutableStateOf(false)
     var error by mutableStateOf("")
+    /** Bumped by a change made here: the app reads again (not a screen, which may be gone by then). */
+    var changes by mutableStateOf(0)
+        private set
+
+    /** A change made here: shown at once where it can be, then read again. */
+    fun changed(gone: Contact? = null) {
+        if (gone != null) {
+            contacts = contacts.filterNot { it.ns == gone.ns && it.id == gone.id }
+            groups = groups.filterNot { g -> g.members.any { it.ns == gone.ns && it.id == gone.id } }
+        }
+        changes++
+    }
     private var counts = ""
 
     private fun prefs() = context.getSharedPreferences("contacts", Context.MODE_PRIVATE)
@@ -169,7 +181,7 @@ fun App() {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val letIn = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reloads++ }
 
-    LaunchedEffect(reloads, book.hidden.size) { book.load() }
+    LaunchedEffect(reloads, book.hidden.size, book.changes) { book.load() }
     // Changes from elsewhere (another device, the phone's own Contacts): read again.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
@@ -193,7 +205,7 @@ fun App() {
             val now = book.contacts.firstOrNull { it.ns == s.contact.ns && it.id != null && it.id == s.contact.id } ?: s.contact
             Card(book, now, s.editing, close = { screen = Screen.List }, edit = { screen = s.copy(editing = it) }, saved = { c ->
                 screen = Screen.Card(c)
-                scope.launch { book.load() }
+                book.changed()
             })
             return
         }

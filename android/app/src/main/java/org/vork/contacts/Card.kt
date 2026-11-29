@@ -100,9 +100,10 @@ fun Card(book: AddressBook, contact: Contact, editing: Boolean, close: () -> Uni
                     deleting = false
                     scope.launch {
                         val e = core { Core.delete(contact.json().toString()) }
-                        if (e.isEmpty()) {
+                        // Gone already (deleted here a moment ago, or on another device): gone.
+                        if (e.isEmpty() || e.contains("no such record")) {
+                            book.changed(gone = contact)
                             close()
-                            book.load()
                         } else book.error = e
                     }
                 }) { Text("Delete") }
@@ -195,7 +196,7 @@ private fun Viewer(book: AddressBook, c: Contact) {
                         val e = core { Core.setProfilePhoto(c.json().toString(), r.ns, r.id) }
                         if (e.isEmpty()) {
                             Pictures.forget(c)
-                            book.load()
+                            book.changed()
                         } else book.error = e
                     }
                 }) { Text("Make it their picture") }

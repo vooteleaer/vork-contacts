@@ -121,7 +121,7 @@ fun Duplicates(book: AddressBook, close: () -> Unit, open: (Contact) -> Unit) {
                             progress = i + 1 to easy.size
                         }
                         progress = null
-                        book.load()
+                        book.changed()
                     }
                 }) { Text("Put together") }
             },
@@ -137,7 +137,7 @@ fun Duplicates(book: AddressBook, close: () -> Unit, open: (Contact) -> Unit) {
             scope.launch {
                 val e = put(g, keep, values)
                 if (e.isNotEmpty()) book.error = e
-                book.load()
+                g.members.filter { it != keep }.forEach { book.changed(gone = it) }
             }
         }
     }
