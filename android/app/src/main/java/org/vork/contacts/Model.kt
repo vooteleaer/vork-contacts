@@ -96,7 +96,7 @@ data class Group(val sure: Boolean, val members: List<Contact>, val values: Map<
 /** What the card calls a key. */
 val FIELD_NAMES = linkedMapOf(
     "name" to "Name", "given" to "First name", "family" to "Last name", "org" to "Organisation",
-    "role" to "Role", "birthday" to "Birthday", "url" to "Website", "note" to "Note",
+    "role" to "Role", "birthday" to "Birthday", "url" to "Website", "lxmf" to "LXMF address", "note" to "Note",
 )
 val KINDS = linkedMapOf("phone" to "Phone", "email" to "Email", "address" to "Address")
 

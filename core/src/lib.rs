@@ -18,7 +18,7 @@ pub const TYPE: &str = libvork::types::PERSON;
 /// The labelled kinds of value a contact has several of (`email:work`).
 pub const MULTI: [&str; 3] = ["email", "phone", "address"];
 /// The single values, in the order a card shows them.
-pub const FIELDS: [(&str, &str); 8] = [
+pub const FIELDS: [(&str, &str); 9] = [
     ("name", "Name"),
     ("given", "First name"),
     ("family", "Last name"),
@@ -26,11 +26,13 @@ pub const FIELDS: [(&str, &str); 8] = [
     ("role", "Role"),
     ("birthday", "Birthday"),
     ("url", "Website"),
+    // Their LXMF address (Reticulum: Sideband, NomadNet, MeshChat): 32 hex digits.
+    ("lxmf", "LXMF address"),
     ("note", "Note"),
 ];
 
 /// A contact: where it lives, its record (none until saved), its values.
-/// Keys other than the ones this app edits (`vork:node`, `lxmf`, an app's
+/// Keys other than the ones this app edits (`vork:node`, an app's
 /// own) are kept as they are.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Contact {

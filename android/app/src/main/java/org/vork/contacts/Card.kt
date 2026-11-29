@@ -151,9 +151,15 @@ private fun Viewer(book: AddressBook, c: Contact) {
             val v = c.get(key)
             if (v.isEmpty()) continue
             item(key = key) {
-                Column(Modifier.padding(vertical = 8.dp)) {
+                // An LXMF address is to be copied (into Sideband, NomadNet, MeshChat).
+                val copy = Modifier.clickable(enabled = key == "lxmf") {
+                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clip?.setPrimaryClip(android.content.ClipData.newPlainText("LXMF address", v))
+                    android.widget.Toast.makeText(context, "LXMF address copied", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                Column(Modifier.fillMaxWidth().then(copy).padding(vertical = 8.dp)) {
                     Text(title, style = MaterialTheme.typography.bodySmall)
-                    Text(v)
+                    Text(v, fontFamily = if (key == "lxmf") androidx.compose.ui.text.font.FontFamily.Monospace else null)
                 }
             }
         }
@@ -230,7 +236,13 @@ private fun Editor(book: AddressBook, c: Contact, saved: (Contact) -> Unit) {
         }
         items(single.size, key = { "s:${single[it].first}" }) { i ->
             val (key, v) = single[i]
-            OutlinedTextField(value = v, onValueChange = { single[i] = key to it }, label = { Text(FIELD_NAMES[key] ?: key) }, singleLine = key != "note" && key != "address", modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+            // An LXMF address: 32 hex digits (pasted with <> or spaces round it, those go).
+            val lxmfBad = key == "lxmf" && v.isNotBlank() && !Regex("[0-9a-fA-F]{32}").matches(v.trim().trim('<', '>'))
+            OutlinedTextField(
+                value = v, onValueChange = { single[i] = key to it }, label = { Text(FIELD_NAMES[key] ?: key) }, singleLine = key != "note" && key != "address",
+                isError = lxmfBad, supportingText = if (lxmfBad) { { Text("32 hex digits, as Sideband or NomadNet shows it") } } else null,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            )
         }
         for ((kind, title) in KINDS) {
             val list = multi.getValue(kind)
@@ -249,7 +261,7 @@ private fun Editor(book: AddressBook, c: Contact, saved: (Contact) -> Unit) {
                 busy = true
                 // Keys this app doesn't edit (vork:node, photo, an app's own) stay as they were.
                 val values = c.values.filterKeys { k -> k !in FIELD_NAMES && KINDS.keys.none { k == it || k.startsWith("$it:") } }.toMutableMap()
-                single.forEach { (k, v) -> if (v.isNotBlank()) values[k] = v.trim() }
+                single.forEach { (k, v) -> if (v.isNotBlank()) values[k] = if (k == "lxmf") v.trim().trim('<', '>').lowercase() else v.trim() }
                 for ((kind, list) in multi) {
                     val used = HashSet<String>()
                     list.filter { it.second.isNotBlank() }.forEach { (label0, v) ->
