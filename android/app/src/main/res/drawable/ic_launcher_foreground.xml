@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The contacts icon: a person on a card, in the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M34,32h40a6,6 0 0,1 6,6v32a6,6 0 0,1 -6,6h-40a6,6 0 0,1 -6,-6v-32a6,6 0 0,1 6,-6z"/>
+    <path android:fillColor="#FF2EC27E" android:pathData="M54,40a7,7 0 1,1 0,14a7,7 0 1,1 0,-14z"/>
+    <path android:fillColor="#FF2EC27E" android:pathData="M40,70c0,-8 6,-13 14,-13s14,5 14,13z"/>
+</vector>

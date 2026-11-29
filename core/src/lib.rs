@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use libvork::{AttrValue, Client, RecordView, Request, Response};
+use libvork::{AttrValue, Client, RecordView, Request, Response, TxStep};
+
+pub mod dupes;
 
 /// The user's own library: their address book.
 pub const ME: &str = "me";
@@ -208,10 +210,17 @@ fn access_of(v: &libvork::NsView) -> Access {
     }
 }
 
+/// Opens a connection to `vorkd` some other way than its socket (on
+/// Android: from the vØrk storage app's access service).
+#[cfg(unix)]
+pub type Connector = Box<dyn Fn() -> Result<std::os::unix::net::UnixStream, String> + Send + Sync>;
+
 /// The connection to `vorkd`: a small runtime for libvork' async client.
 pub struct Book {
     rt: tokio::runtime::Runtime,
     store: PathBuf,
+    #[cfg(unix)]
+    connector: Option<Connector>,
 }
 
 impl Default for Book {
@@ -224,11 +233,127 @@ impl Book {
     /// The daemon of the default store (`$VORK_STORE`, else the platform default).
     pub fn new() -> Self {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a tokio runtime");
-        Book { rt, store: libvork::default_store_dir() }
+        Book {
+            rt,
+            store: libvork::default_store_dir(),
+            #[cfg(unix)]
+            connector: None,
+        }
+    }
+
+    /// Connections from `connector` instead of the daemon's socket.
+    #[cfg(unix)]
+    pub fn with_connector(connector: Connector) -> Self {
+        Book { connector: Some(connector), ..Self::new() }
     }
 
     fn client(&self) -> Result<Client, String> {
+        #[cfg(unix)]
+        if let Some(connect) = &self.connector {
+            let stream = connect()?;
+            return self.rt.block_on(async { Client::from_std(stream) }).map_err(|e| e.to_string());
+        }
         self.rt.block_on(Client::connect(&self.store)).map_err(|e| e.to_string())
+    }
+
+    fn record(&self, c: &mut Client, ns: &str, id: &str) -> Option<RecordView> {
+        match self.call(c, Request::RecordGet { ns: ns.into(), id: id.into() }) {
+            Ok(Response::Records { records }) => records.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    /// Contacts that are one person, put together into `keep`: it gets
+    /// `values` (what [`dupes::merge`] made of them, choices made), what
+    /// pointed at the others (photos they're in, with their faces there;
+    /// events they're at) points at it, and the others go. Returns it as saved.
+    pub fn merge(&self, keep: &Contact, values: BTreeMap<String, String>, others: &[Contact], libraries: &[String]) -> Result<Contact, String> {
+        let keep_id = keep.id.clone().ok_or("a contact not saved yet")?;
+        let mut merged = keep.clone();
+        merged.values = values;
+        for k in ["type", "size", "mtime"] {
+            if let Some(v) = keep.values.get(k) {
+                merged.values.insert(k.into(), v.clone());
+            }
+        }
+        let saved = self.save(&merged, Some(keep))?;
+        let mut c = self.client()?;
+        // Their profile photo, taken from another: its face too.
+        if keep.values.get("photo") != saved.values.get("photo") {
+            if let Some(from) = others.iter().find(|o| o.values.get("photo") == saved.values.get("photo")) {
+                let face = from.id.as_ref().and_then(|id| self.record(&mut c, &from.ns, id)).and_then(|r| r.attrs.into_iter().find(|(k, _)| k == "photo.face")).map(|(_, v)| v);
+                if let Some(face) = face {
+                    self.call(&mut c, Request::RecordSet { ns: keep.ns.clone(), id: keep_id.clone(), attrs: vec![("photo.face".into(), face)], unset: vec![], data: None })?;
+                }
+            }
+        }
+        let name = saved.display_name();
+        for other in others {
+            let Some(oid) = &other.id else { continue };
+            for ns in libraries {
+                let mut steps = Vec::new();
+                for (key, with) in [("person", Some("face")), ("attendee", None)] {
+                    let Ok(Response::Records { records }) = self.call(&mut c, Request::Query { ns: ns.clone(), terms: vec![format!("has:{key}:{oid}")], at: None }) else { continue };
+                    for r in records {
+                        let has = |k: &str| r.attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
+                        let (from, to) = (format!("{key}:{oid}"), format!("{key}:{keep_id}"));
+                        let mut attrs = Vec::new();
+                        let mut unset = vec![from.clone()];
+                        if has(&to).is_none() {
+                            let v = if key == "person" { AttrValue::Str(name.clone()) } else { has(&from).unwrap_or(AttrValue::Str(name.clone())) };
+                            attrs.push((to, v));
+                        }
+                        if let Some(w) = with {
+                            let (ff, tf) = (format!("{w}:{oid}"), format!("{w}:{keep_id}"));
+                            if let Some(face) = has(&ff) {
+                                if has(&tf).is_none() {
+                                    attrs.push((tf, face));
+                                }
+                                unset.push(ff);
+                            }
+                        }
+                        steps.push(TxStep::Set { id: r.id, attrs, unset, data: None, blocks: None });
+                    }
+                }
+                for chunk in steps.chunks(200) {
+                    self.call(&mut c, Request::Transaction { ns: ns.clone(), steps: chunk.to_vec() })?;
+                }
+            }
+            self.delete(other)?;
+        }
+        Ok(saved)
+    }
+
+    /// A photo's (`ns`, `id`) small picture, `side` pixels square (its middle), JPEG.
+    pub fn thumbnail(&self, ns: &str, id: &str, side: u32) -> Option<Vec<u8>> {
+        let mut c = self.client().ok()?;
+        let r = self.record(&mut c, ns, id)?;
+        let role = |name: &str| match r.attrs.iter().find(|(k, _)| k == &format!("block:{name}")) {
+            Some((_, AttrValue::Int(i))) if *i > 0 => r.blocks.get(*i as usize).cloned(),
+            _ => None,
+        };
+        let small = r.blocks.first().filter(|cap| cap.rsplit(':').next().and_then(|s| s.parse::<u64>().ok()).is_some_and(|s| s <= 4 << 20)).cloned();
+        let cap = role("thumb").or_else(|| role("preview")).or(small)?;
+        let size: u64 = cap.rsplit(':').next()?.parse().ok()?;
+        match self.call(&mut c, Request::ReadRange { cap, ns: Some(ns.into()), offset: 0, len: size, wait_ms: 30_000 }) {
+            Ok(Response::Range { data }) => cut(&data, None, side),
+            _ => None,
+        }
+    }
+
+    /// Makes photo `photo_id` (in `ns`) the contact's profile photo, their
+    /// face on it (`face:<contact id>`, where the photo says) what's shown.
+    pub fn set_profile_photo(&self, contact: &Contact, ns: &str, photo_id: &str) -> Result<(), String> {
+        let id = contact.id.clone().ok_or("a contact not saved yet")?;
+        let mut c = self.client()?;
+        let face = self.record(&mut c, ns, photo_id).and_then(|r| r.attrs.into_iter().find(|(k, _)| *k == format!("face:{id}"))).map(|(_, v)| v);
+        let mut attrs = vec![("photo".to_string(), AttrValue::Str(photo_id.into()))];
+        let mut unset = Vec::new();
+        match face {
+            Some(f) => attrs.push(("photo.face".into(), f)),
+            None => unset.push("photo.face".to_string()),
+        }
+        self.call(&mut c, Request::RecordSet { ns: contact.ns.clone(), id, attrs, unset, data: None }).map(|_| ())
     }
 
     fn call(&self, c: &mut Client, req: Request) -> Result<Response, String> {
