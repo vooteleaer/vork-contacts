@@ -3,6 +3,8 @@
 An address book on [vØrk storage](https://github.com/vooteleaer/vork-storage): the `type=contact` records of storage ADR-0024 in your own library `me` (every device of yours has them) and in shared libraries (a family's address book is a club's library).
 
 > A demo app of vØrk storage, the storage that runs as an app on [vØrk](https://github.com/vooteleaer/vork). Ported from retifs-contacts, the same app for vØrk storage's predecessor.
+>
+> **Get it** from the [releases](https://github.com/vooteleaer/vork-contacts/releases): Android (`.apk`); on Linux, build it from source (below), beside vØrk and [vØrk storage](https://github.com/vooteleaer/vork-storage/releases).
 
 - A list, searchable, of the contacts in all your libraries or one.
 - A card to read and edit one: names, organisation, birthday, labelled emails, phone numbers and addresses, a note.
