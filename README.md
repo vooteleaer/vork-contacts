@@ -4,7 +4,7 @@ An address book on [vØrk storage](https://github.com/vooteleaer/vork-storage): 
 
 > A demo app of vØrk storage, the storage that runs as an app on [vØrk](https://github.com/vooteleaer/vork). Ported from retifs-contacts, the same app for vØrk storage's predecessor.
 >
-> **Get it** from the [releases](https://github.com/vooteleaer/vork-contacts/releases): Android (`.apk`); on Linux, build it from source (below), beside vØrk and [vØrk storage](https://github.com/vooteleaer/vork-storage/releases).
+> **Get it** from the [releases](https://github.com/vooteleaer/vork-contacts/releases): Android (`.apk`) and Debian and Ubuntu (`.deb`, Debian 13 / Ubuntu 24.04 and newer), beside vØrk and [vØrk storage](https://github.com/vooteleaer/vork-storage/releases).
 
 - A list, searchable, of the contacts in all your libraries or one.
 - A card to read and edit one: names, organisation, birthday, labelled emails, phone numbers and addresses, a note.

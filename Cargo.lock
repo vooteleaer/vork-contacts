@@ -1038,7 +1038,7 @@ checksum = "03c2856837ef78f57382f06b2b8563a2f512f7185d732608fd9176cb3b8edf0e"
 
 [[package]]
 name = "vork-contacts-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "image",
  "libvork",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "vork-contacts-gtk"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "gtk4",
  "libadwaita",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "vork-contacts-jni"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "jni",
  "libvork",
