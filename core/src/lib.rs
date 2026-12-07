@@ -468,6 +468,12 @@ impl Book {
         matches!(self.call(&mut c, Request::NsInfo { ns: ns.into() }), Ok(Response::Namespace(_)))
     }
 
+    /// A query's answer through the program's cache: what changed since it
+    /// was last asked, not every record again.
+    fn cached(&self, c: &mut Client, ns: &str, terms: Vec<String>) -> Result<Vec<RecordView>, String> {
+        self.rt.block_on(libvork::shared_query_cache().lock().unwrap().query(c, ns, &terms)).map_err(|e| e.to_string())
+    }
+
     /// The contacts in `libraries`, by name.
     pub fn contacts(&self, libraries: &[String]) -> Result<Vec<Contact>, String> {
         let mut c = self.client()?;
@@ -475,10 +481,8 @@ impl Book {
         for ns in libraries {
             // Under the type and the name it had before (ADR-0025).
             for term in libvork::types::terms(TYPE) {
-                let req = Request::Query { ns: ns.clone(), terms: vec![term], at: None };
-                match self.call(&mut c, req) {
-                    Ok(Response::Records { records }) => out.extend(records.iter().map(|r| Contact::from_record(ns, r))),
-                    Ok(_) => {}
+                match self.cached(&mut c, ns, vec![term]) {
+                    Ok(records) => out.extend(records.iter().map(|r| Contact::from_record(ns, r))),
                     // A library not here yet (`me` before anything was saved),
                     // or one an app wasn't let in to: none.
                     Err(e) if e.contains("no library") || e.contains("no namespace") || e.contains("may not use") => {}
